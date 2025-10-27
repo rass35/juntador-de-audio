@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Juntador de Áudios</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Define a fonte Inter para todo o corpo */
+        body { font-family: 'Inter', sans-serif; background-color: #f7f7f7; }
+        /* Esconde o input de arquivo, usaremos um botão personalizado */
+        .file-input-container input[type="file"] { display: none; }
+        .loading-ring {
+            width: 1.5rem;
+            height: 1.5rem;
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid #3b82f6;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+    <script>
+        // Configuração e inicialização obrigatória do Firebase
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+    </script>
+    <!-- Importações do Firebase Auth e Firestore (MANDATÓRIO) -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Inicializa o Firebase
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const auth = getAuth(app);
+        
+        // Define o nível de log do Firestore
+        setLogLevel('Debug');
+
+        // Função para realizar a autenticação
+        async function authenticate() {
+            try {
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                    console.log("Usuário autenticado via token customizado.");
+                } else {
+                    await signInAnonymously(auth);
+                    console.log("Usuário autenticado anonimamente.");
+                }
+            } catch (error) {
+                console.error("Erro na autenticação:", error);
+            }
+        }
+        authenticate();
+    </script>
+</head>
+<body>
+
+    <div id="app" class="min-h-screen p-4 sm:p-8 flex items-center justify-center">
+        <div class="w-full max-w-xl bg-white p-6 sm:p-8 rounded-xl shadow-2xl">
+
+            <h1 class="text-3xl font-extrabold text-blue-600 mb-2">
+                🎵 Juntador e Embaralhador de Áudios
+            </h1>
+            <p class="text-gray-500 mb-6">
+                Selecione seus arquivos de áudio. Eles serão embaralhados e combinados.
+            </p>
+
+            <!-- 1. Entrada de Arquivos -->
+            <div class="file-input-container mb-6">
+                <input 
+                    type="file" 
+                    id="audioFile" 
+                    accept="audio/*" 
+                    multiple 
+                    onchange="handleFiles(this.files)"
+                />
+                <label for="audioFile" class="inline-flex items-center justify-center w-full px-4 py-3 bg-blue-500 text-white font-semibold rounded-lg shadow-md hover:bg-blue-600 transition duration-300 cursor-pointer text-center">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 13h6m-3-3v6m5 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                    </svg>
+                    Selecionar Arquivos de Áudio (Múltiplos)
+                </label>
+            </div>
+            
+            <!-- 2. Opções de Junção e Embaralhamento (aparece APÓS o carregamento dos áudios) -->
+            <div id="controlPanel" class="mb-6 p-4 bg-blue-50 rounded-lg hidden border border-blue-200">
+                <h2 class="text-xl font-bold text-blue-700 mb-3">Opções de Junção e Embaralhamento</h2>
+
+                <div class="mb-4">
+                    <label for="numAudios" class="block text-sm font-medium text-gray-700 mb-1">
+                        Quantidade de áudios aleatórios para juntar (máx: <span id="maxAudios">0</span>):
+                    </label>
+                    <input 
+                        type="number" 
+                        id="numAudios" 
+                        min="1" 
+                        value="1" 
+                        max="1" 
+                        oninput="validateNumAudios()"
+                        class="w-full p-2 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500"
+                        disabled
+                    />
+                </div>
+            </div>
+
+            <!-- 3. Botão de Juntar Áudio -->
+            <button 
+                id="mergeButton" 
+                onclick="startMerging()" 
+                disabled 
+                class="w-full px-4 py-3 bg-green-500 text-white font-bold rounded-lg shadow-xl hover:bg-green-600 transition duration-300 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center">
+                <div id="loadingIndicator" class="hidden loading-ring mr-2"></div>
+                <span id="buttonText">Embaralhar e Juntar Áudios</span>
+            </button>
+
+            <!-- 4. Área de Status e Download -->
+            <div id="statusArea" class="mt-6 p-4 bg-yellow-100 text-yellow-800 rounded-lg hidden">
+                <p id="statusMessage" class="font-medium"></p>
+            </div>
+
+            <div id="downloadArea" class="mt-6 hidden">
+                <a id="downloadLink" href="#" download="audio_combinado_embaralhado.wav" 
+                    class="block text-center px-4 py-3 bg-blue-700 text-white font-bold rounded-lg shadow-xl hover:bg-blue-800 transition duration-300">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 inline-block mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                    </svg>
+                    Baixar Áudio Combinado (.wav)
+                </a>
+            </div>
+
+        </div>
+    </div>
+
+    <script>
+        // Variáveis globais
+        let audioContext = null;
+        // Agora armazena objetos: { name: string, buffer: AudioBuffer }
+        let loadedBuffers = []; 
+
+        // Elementos do DOM
+        const mergeButton = document.getElementById('mergeButton');
+        const statusArea = document.getElementById('statusArea');
+        const statusMessage = document.getElementById('statusMessage');
+        const downloadArea = document.getElementById('downloadArea');
+        const downloadLink = document.getElementById('downloadLink');
+        const loadingIndicator = document.getElementById('loadingIndicator');
+        const buttonText = document.getElementById('buttonText');
+        
+        // Elementos de Controle
+        const controlPanel = document.getElementById('controlPanel');
+        const numAudiosInput = document.getElementById('numAudios');
+        const maxAudiosSpan = document.getElementById('maxAudios');
+
+        /**
+         * Exibe uma mensagem de status na UI.
+         * @param {string} message - A mensagem a ser exibida.
+         * @param {string} type - 'success', 'error', 'info'.
+         */
+        function setStatus(message, type = 'info') {
+            statusMessage.textContent = message;
+            statusArea.classList.remove('hidden', 'bg-red-100', 'text-red-800', 'bg-green-100', 'text-green-800', 'bg-yellow-100', 'text-yellow-800');
+            statusArea.classList.add('flex');
+            
+            switch (type) {
+                case 'success':
+                    statusArea.classList.add('bg-green-100', 'text-green-800');
+                    break;
+                case 'error':
+                    statusArea.classList.add('bg-red-100', 'text-red-800');
+                    break;
+                case 'info':
+                default:
+                    statusArea.classList.add('bg-yellow-100', 'text-yellow-800');
+                    break;
+            }
+        }
+
+        /**
+         * Gerencia o estado de carregamento do botão.
+         * @param {boolean} isLoading - Se está carregando ou não.
+         * @param {string} text - Texto a ser exibido no botão quando não estiver carregando.
+         */
+        function setLoading(isLoading, text = 'Embaralhar e Juntar Áudios') {
+            if (isLoading) {
+                mergeButton.disabled = true;
+                loadingIndicator.classList.remove('hidden');
+                buttonText.textContent = 'Processando...';
+            } else {
+                loadingIndicator.classList.add('hidden');
+                buttonText.textContent = text;
+                // Reabilita se houver buffers carregados E a validação passar
+                validateNumAudios(); 
+            }
+        }
+        
+        /**
+         * Embaralha um array usando o algoritmo Fisher-Yates.
+         * @param {Array} array - O array a ser embaralhado.
+         * @returns {Array} O array embaralhado.
+         */
+        function shuffleArray(array) {
+            // Cria uma cópia para não modificar o array original
+            const shuffled = [...array]; 
+            for (let i = shuffled.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+            }
+            return shuffled;
+        }
+        
+        /**
+         * Valida o valor do input de quantidade de áudios e atualiza o estado do botão.
+         */
+        function validateNumAudios() {
+            let max = loadedBuffers.length;
+            let current = parseInt(numAudiosInput.value, 10);
+            
+            if (loadedBuffers.length === 0) {
+                numAudiosInput.value = 1;
+                numAudiosInput.disabled = true;
+                mergeButton.disabled = true;
+                return;
+            }
+
+            if (isNaN(current) || current < 1) {
+                current = 1;
+            } else if (current > max) {
+                current = max;
+            }
+
+            numAudiosInput.value = current;
+            // O botão só é habilitado se houver buffers E a quantidade for válida
+            mergeButton.disabled = loadedBuffers.length === 0 || current < 1;
+        }
+
+        /**
+         * Lida com a seleção de arquivos e decodifica os áudios.
+         * @param {FileList} files - Lista de arquivos selecionados.
+         */
+        async function handleFiles(files) {
+            // Inicializa ou reutiliza o AudioContext
+            if (!audioContext) {
+                try {
+                    audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                } catch (e) {
+                    setStatus('Erro: O AudioContext não pôde ser inicializado. Seu navegador suporta a Web Audio API?', 'error');
+                    return;
+                }
+            }
+            
+            loadedBuffers = [];
+            downloadArea.classList.add('hidden');
+            setStatus(`Iniciando o carregamento e decodificação de ${files.length} arquivo(s)...`);
+            setLoading(true, 'Aguarde o carregamento...');
+            controlPanel.classList.add('hidden');
+            
+            const fileArray = Array.from(files);
+            let successfulLoads = 0;
+            let totalFiles = fileArray.length;
+            
+            for (let i = 0; i < totalFiles; i++) {
+                const file = fileArray[i];
+                
+                // Atualiza o status principal com o progresso
+                setStatus(`Decodificando áudio ${i + 1} de ${totalFiles}...`);
+                
+                try {
+                    const arrayBuffer = await fileToArrayBuffer(file);
+                    const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
+                    // Armazena um objeto contendo o nome e o AudioBuffer
+                    loadedBuffers.push({ name: file.name, buffer: audioBuffer });
+                    successfulLoads++;
+                } catch (error) {
+                    // Arquivo falhou, mas continuamos processando os outros
+                    console.error(`Erro ao decodificar ${file.name}. Este arquivo será ignorado.`, error);
+                }
+            }
+
+            // Atualiza o status e o botão
+            if (successfulLoads > 0) {
+                setStatus(`Pronto! ${successfulLoads} áudio(s) carregado(s) e decodificado(s). Use as opções abaixo.`, 'info');
+                
+                // Configurações de Controle
+                const max = loadedBuffers.length;
+                maxAudiosSpan.textContent = max;
+                numAudiosInput.max = max;
+                numAudiosInput.value = max; // Padrão: junta todos
+                numAudiosInput.disabled = false;
+                controlPanel.classList.remove('hidden'); // MOSTRA o painel de controle
+                
+                setLoading(false);
+            } else {
+                setStatus('Nenhum áudio válido foi carregado. Tente novamente.', 'error');
+                numAudiosInput.disabled = true;
+                setLoading(false, 'Selecionar Áudios');
+            }
+        }
+
+        /** Converte File para ArrayBuffer */
+        function fileToArrayBuffer(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = reject;
+                reader.readAsArrayBuffer(file);
+            });
+        }
+        
+        /**
+         * Inicia o processo de junção dos áudios.
+         */
+        function startMerging() {
+            if (loadedBuffers.length === 0) {
+                setStatus('Por favor, carregue pelo menos um arquivo de áudio.', 'error');
+                return;
+            }
+            
+            const numToMerge = parseInt(numAudiosInput.value, 10);
+            if (isNaN(numToMerge) || numToMerge < 1 || numToMerge > loadedBuffers.length) {
+                setStatus(`A quantidade de áudios deve ser entre 1 e ${loadedBuffers.length}.`, 'error');
+                validateNumAudios(); // Revalida e desabilita se necessário
+                return;
+            }
+
+            setLoading(true);
+            // Mensagem atualizada para reforçar que uma NOVA sequência está sendo gerada
+            setStatus('Gerando nova sequência aleatória e combinando áudios. Aguarde...');
+            downloadArea.classList.add('hidden');
+
+            try {
+                // 1. Embaralhar o array de objetos {name, buffer}
+                const shuffledObjects = shuffleArray(loadedBuffers);
+
+                // 2. Selecionar a quantidade desejada
+                const objectsToMerge = shuffledObjects.slice(0, numToMerge);
+                
+                // 3. Extrair os buffers e a lista de nomes para o feedback
+                const buffersToMerge = objectsToMerge.map(obj => obj.buffer);
+                // Limita a exibição do nome do arquivo para melhor visualização na UI (remove extensão se houver)
+                const sequenceNames = objectsToMerge.map(obj => obj.name.replace(/\.[^/.]+$/, "")); 
+                
+                const totalDuration = buffersToMerge.reduce((sum, buffer) => sum + buffer.duration, 0).toFixed(1);
+                
+                // Mensagem de andamento com a NOVA SEQUÊNCIA
+                setStatus(`Sequência gerada! Ordem: ${sequenceNames.join(' -> ')}. Duração total: ${totalDuration}s. Finalizando exportação...`, 'info');
+
+                // 4. Juntar Buffers (Concatenar)
+                const mergedBuffer = concatenateAudioBuffers(audioContext, buffersToMerge);
+
+                // 5. Codificar para WAV
+                const wavBlob = audioBufferToWav(mergedBuffer);
+
+                // 6. Criar link de download
+                const url = URL.createObjectURL(wavBlob);
+                downloadLink.href = url;
+                
+                // Mensagem de SUCESSO atualizada
+                setStatus(`Nova sequência gerada com sucesso! Ordem final: ${sequenceNames.join(' -> ')}. Clique novamente para mais um embaralhamento.`, 'success');
+                downloadArea.classList.remove('hidden');
+                
+            } catch (error) {
+                setStatus(`Erro durante a junção: ${error.message}. Verifique se todos os arquivos são compatíveis (e.g., mesma taxa de amostragem e canais).`, 'error');
+                console.error("Erro no processo de junção:", error);
+            } finally {
+                setLoading(false);
+            }
+        }
+
+        /**
+         * Concatena múltiplos AudioBuffers em um único AudioBuffer sequencialmente.
+         * @param {AudioContext} context - O contexto de áudio.
+         * @param {AudioBuffer[]} buffers - Array dos buffers a serem concatenados.
+         * @returns {AudioBuffer} O buffer de áudio combinado.
+         */
+        function concatenateAudioBuffers(context, buffers) {
+            if (buffers.length === 0) throw new Error("Nenhum buffer fornecido para concatenação.");
+            
+            const sampleRate = buffers[0].sampleRate;
+            const numberOfChannels = buffers[0].numberOfChannels;
+            
+            // 1. Calcular o comprimento total em samples
+            const totalLength = buffers.reduce((sum, buffer) => sum + buffer.length, 0);
+
+            // 2. Criar o buffer de saída
+            const outputBuffer = context.createBuffer(numberOfChannels, totalLength, sampleRate);
+
+            // 3. Copiar os dados sequencialmente
+            let offset = 0;
+            for (const buffer of buffers) {
+                // Checagem de compatibilidade (importante)
+                if (buffer.sampleRate !== sampleRate) {
+                    throw new Error("Taxas de amostragem diferentes detectadas. Apenas áudios com a mesma taxa podem ser combinados.");
+                }
+
+                for (let channel = 0; channel < numberOfChannels; channel++) {
+                    const input = buffer.getChannelData(channel);
+                    const output = outputBuffer.getChannelData(channel);
+                    output.set(input, offset);
+                }
+                
+                offset += buffer.length;
+            }
+
+            return outputBuffer;
+        }
+
+        /**
+         * Converte um AudioBuffer para um Blob no formato WAV.
+         * (Função padrão para exportação de áudio do Web Audio API)
+         * @param {AudioBuffer} audioBuffer - O buffer a ser convertido.
+         * @returns {Blob} O Blob do arquivo WAV.
+         */
+        function audioBufferToWav(audioBuffer) {
+            const numChannels = audioBuffer.numberOfChannels;
+            const sampleRate = audioBuffer.sampleRate;
+            const format = 1; // PCM
+            const bitDepth = 16;
+            
+            let interleaved;
+            if (numChannels === 2) {
+                // Interlace stereo channels
+                const left = audioBuffer.getChannelData(0);
+                const right = audioBuffer.getChannelData(1);
+                interleaved = new Float32Array(left.length + right.length);
+                for (let i = 0; i < left.length; i++) {
+                    // Clamp and scale left channel
+                    let s = Math.max(-1, Math.min(1, left[i]));
+                    interleaved[2 * i] = s;
+                    // Clamp and scale right channel
+                    s = Math.max(-1, Math.min(1, right[i]));
+                    interleaved[2 * i + 1] = s;
+                }
+            } else {
+                // Mono
+                interleaved = audioBuffer.getChannelData(0);
+            }
+
+            // Converter Float32 para Int16 PCM (16-bit)
+            const pcm16 = new Int16Array(interleaved.length);
+            for (let i = 0; i < interleaved.length; i++) {
+                // Clamp and scale the data
+                let s = Math.max(-1, Math.min(1, interleaved[i]));
+                pcm16[i] = s * 0x7fff; // 32767
+            }
+            
+            const byteRate = sampleRate * numChannels * (bitDepth / 8); // (Sample Rate * Channels * Bytes per Sample)
+            const blockAlign = numChannels * (bitDepth / 8); // (Channels * Bytes per Sample)
+            const dataSize = pcm16.byteLength;
+            const fileSize = 36 + dataSize; // RIFF header size + data size
+
+            // Criar ArrayBuffer para o WAV
+            const buffer = new ArrayBuffer(fileSize + 8);
+            const view = new DataView(buffer);
+
+            // Funções auxiliares para escrever bytes
+            function writeString(view, offset, string) {
+                for (let i = 0; i < string.length; i++) {
+                    view.setUint8(offset + i, string.charCodeAt(i));
+                }
+            }
+            function writeUint32(view, offset, value) { view.setUint32(offset, value, true); }
+            function writeUint16(view, offset, value) { view.setUint16(offset, value, true); }
+
+            // RIFF chunk (0 - 11)
+            writeString(view, 0, 'RIFF'); // Chunk ID
+            writeUint32(view, 4, fileSize); // Chunk Size
+            writeString(view, 8, 'WAVE'); // Format
+
+            // fmt chunk (12 - 35)
+            writeString(view, 12, 'fmt '); // Sub-chunk 1 ID
+            writeUint32(view, 16, 16); // Sub-chunk 1 Size (16 for PCM)
+            writeUint16(view, 20, format); // Audio Format (1 = PCM)
+            writeUint16(view, 22, numChannels); // Number of Channels
+            writeUint32(view, 24, sampleRate); // Sample Rate
+            writeUint32(view, 28, byteRate); // Byte Rate
+            writeUint16(view, 32, blockAlign); // Block Align
+            writeUint16(view, 34, bitDepth); // Bits per Sample
+
+            // data chunk (36 - end)
+            writeString(view, 36, 'data'); // Sub-chunk 2 ID
+            writeUint32(view, 40, dataSize); // Sub-chunk 2 Size
+            
+            // Copiar os dados PCM
+            let offset = 44;
+            for (let i = 0; i < pcm16.length; i++, offset += 2) {
+                view.setInt16(offset, pcm16[i], true);
+            }
+
+            return new Blob([view], { type: 'audio/wav' });
+        }
+    </script>
+</body>
+</html>
